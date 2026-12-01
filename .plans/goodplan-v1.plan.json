@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 1,
+  "id": "goodplan-v1",
+  "kind": "task",
+  "parentId": null,
+  "title": "GoodPlan v1: single-task plans, browser UI, ACP runner",
+  "status": "draft",
+  "createdAt": "2026-12-01",
+  "summary": "Build GoodPlan: a /good-plan skill that writes validated .plan.json files, a /open-plan skill that opens them in a dark-mode localhost browser UI, and a runner that executes selected steps sequentially in fresh ACP agent sessions (Codex, Cursor, configurable others).",
+  "context": "## Decisions\n- **Language:** TypeScript on Node 20+. One `npx goodplan` binary; the browser UI is built with esbuild into static assets, so it works offline.\n- **Skills:** `/good-plan` always creates the plan; `/open-plan` opens it. Each skill is one SKILL.md, installed for Claude Code, Cursor and Codex.\n- **Diagrams:** Mermaid for now, behind a `DiagramRenderer` registry keyed by `diagram.type`, so styled SVG renderers can replace it later without schema or UI changes.\n- **Projects later:** `kind` is `\"task\"` (v1) or `\"project\"` (reserved), and `parentId` is reserved for linking a task to its project. The UI uses a view registry (`plan` view now, `kanban` later), and the store is keyed by plan ID, not file path.\n- **Execution lives in the server, not the tab.** The browser is only a client over REST + SSE.\n\n## Layout\n```\nskills/good-plan/SKILL.md   skills/open-plan/SKILL.md\nschema/plan.v1.schema.json\nsrc/cli  src/schema  src/store  src/server  src/launch  src/acp  src/runner\nweb/ (UI: views/, renderers/diagrams/, theme dark)\ntest/ (unit, mock-acp-agent, e2e playwright)\n.plans/  (plans)   .plans/.goodplan/ (local state, gitignored)\n```",
+  "diagrams": [
+    {
+      "id": "d-arch",
+      "title": "Architecture",
+      "type": "mermaid",
+      "source": "flowchart LR\n  A[Agent in Zed / Cursor / VS Code] -- /good-plan --> CLI[goodplan CLI]\n  CLI -- validate + save --> P[(.plans/*.plan.json)]\n  A -- /open-plan --> CLI\n  CLI -- start or reuse --> S[Local server 127.0.0.1]\n  CLI -- open --> B[Default browser]\n  B <-- REST + SSE --> S\n  S --> R[Runner queue]\n  R -- fresh session per step --> ACP[ACP agents: Codex, Cursor, custom]\n  R --> ST[(.plans/.goodplan: progress, transcripts)]"
+    }
+  ],
+  "steps": [
+    {
+      "id": "s-scaffold",
+      "title": "Scaffold the repo",
+      "description": "Set up package.json (bin `goodplan`), TypeScript, esbuild, vitest, eslint/prettier, `.gitignore` (incl. `.plans/.goodplan/`), and a CI workflow on ubuntu/macos/windows.",
+      "dependsOn": [],
+      "acceptance": [
+        "`npm ci && npm run build && npm test` passes on all three CI OSes",
+        "`npx goodplan --version` prints the version"
+      ]
+    },
+    {
+      "id": "s-schema",
+      "title": "Plan schema v1 and validator",
+      "description": "Write the JSON Schema for plans: schemaVersion, id, kind (task | project reserved), parentId, title, summary, context (markdown), diagrams[{id,type,source}], steps[{id,title,description,dependsOn,acceptance}]. Add semantic checks the schema can't express: step IDs are unique and match `^s-[a-z0-9-]+$`, dependsOn targets exist, no cycles, and kind=project is rejected in v1 with a clear message. Errors must be readable enough for an agent to fix the plan in one retry.",
+      "dependsOn": ["s-scaffold"],
+      "acceptance": [
+        "Valid example plans pass; fixtures for each error class fail with a message naming the field and step ID",
+        "This plan file validates"
+      ]
+    },
+    {
+      "id": "s-store",
+      "title": "Local state store",
+      "description": "Store per-plan state under `.plans/.goodplan/<planId>/`: `progress.json` (step status: pending | running | succeeded | failed), `runs/<runId>.json`, and `transcripts/<stepId>/<attempt>.jsonl`. Use atomic writes (temp file + rename). The plan file stays the source of truth for content; state is keyed by step ID so it survives edits that keep IDs stable.",
+      "dependsOn": ["s-schema"],
+      "acceptance": [
+        "Killing the process mid-write never leaves a corrupt progress.json (test)",
+        "Renaming a step's title keeps its progress; removing a step orphans its state without crashing"
+      ]
+    },
+    {
+      "id": "s-cli",
+      "title": "CLI: validate, save, open, serve, stop",
+      "description": "`goodplan validate <file|->`, `goodplan save <file|-> [--name]` (validate, then write `.plans/<id>.plan.json`), `goodplan open <plan>` (ensure server, then launch browser), `goodplan serve`, `goodplan stop`. Exit codes and JSON output (`--json`) are designed for agent consumption.",
+      "dependsOn": ["s-schema"],
+      "acceptance": [
+        "`save` refuses invalid plans with exit code 2 and prints errors",
+        "`save` refuses to silently overwrite an existing plan with a different id"
+      ]
+    },
+    {
+      "id": "s-skills",
+      "title": "SKILL.md for /good-plan and /open-plan, plus installer",
+      "description": "`skills/good-plan/SKILL.md` defines the plan structure, how to choose stable step IDs, acceptance-criteria rules (observable, testable, each step independently runnable by a fresh agent with only the plan as context), and the flow: draft, `goodplan save`, fix errors, then open. `skills/open-plan/SKILL.md` runs `goodplan open`. Add `goodplan install-skills [--claude|--cursor|--codex]` to copy them into each agent's skills location.",
+      "dependsOn": ["s-cli"],
+      "acceptance": [
+        "In Claude Code, `/good-plan <task>` produces a saved, valid plan and opens it",
+        "The installer is idempotent and prints where it wrote files"
+      ]
+    },
+    {
+      "id": "s-launch",
+      "title": "Cross-platform browser launcher",
+      "description": "Open the default browser on macOS (`open`), Linux (`xdg-open`), Windows (`start`), and WSL (`wslview` if present, else `cmd.exe /c start` or `explorer.exe`, which opens the Windows browser). Detect WSL via `/proc/version`. Under WSL2, prefer localhost (default forwarding); if a health check through localhost fails, fall back to the WSL VM IP and log why.",
+      "dependsOn": ["s-scaffold"],
+      "acceptance": [
+        "Unit tests cover command selection per platform (injected platform and env)",
+        "`goodplan open --print-url` works in environments with no browser"
+      ]
+    },
+    {
+      "id": "s-server",
+      "title": "Local server with single-instance reuse",
+      "description": "Run an HTTP server on 127.0.0.1 with a random free port. Write `~/.goodplan/server.json` (port, pid, token, version); the next `open` health-checks it and reuses it, or starts a new detached server. Endpoints: list and get plans, progress, runs, transcripts; an SSE stream for live updates. Require a per-server token in the URL to block other local origins. The server keeps running when all tabs close.",
+      "dependsOn": ["s-store", "s-cli"],
+      "acceptance": [
+        "Two consecutive `goodplan open` calls start exactly one server",
+        "A stale server.json (dead pid) is replaced automatically",
+        "Requests without the token get 401"
+      ]
+    },
+    {
+      "id": "s-ui-shell",
+      "title": "Dark-mode UI shell",
+      "description": "Build a dark-theme UI with design tokens as CSS variables, bundled fonts and assets (no CDN). Rendering: markdown (lists, tables, code) and a view registry with a `plan` view now, leaving room for `project`/`kanban` later. The plan view shows summary, context, diagrams, and steps with dependencies and acceptance criteria.",
+      "dependsOn": ["s-server"],
+      "acceptance": [
+        "Works with network disabled",
+        "Tables, nested lists and code blocks render correctly in a screenshot test"
+      ]
+    },
+    {
+      "id": "s-diagrams",
+      "title": "Diagram renderer registry (Mermaid first)",
+      "description": "Define a `DiagramRenderer` interface (`type`, `render(source, theme) -> SVG element`). Register a Mermaid renderer with a custom dark theme and lazy loading. Unknown types fall back to showing source. Document how to add a renderer.",
+      "dependsOn": ["s-ui-shell"],
+      "acceptance": [
+        "The architecture diagram in this plan renders in the dark theme",
+        "A plan with an unknown diagram type still renders, showing the source"
+      ]
+    },
+    {
+      "id": "s-acp",
+      "title": "ACP client and agent registry",
+      "description": "Build an ACP client over stdio using the official TypeScript SDK. Agent registry in `~/.goodplan/config.json` and `.plans/goodplan.config.json`: built-in presets for Codex (codex-acp adapter) and Cursor (the Cursor CLI's ACP mode; verify the exact command during this step), plus arbitrary `{command, args, env}` entries. Each step runs in a fresh process and session with `cwd` set to the repo root. A configurable permission policy decides how tool permission requests are answered. The prompt holds the plan context, the step, its acceptance criteria, and the success contract: the agent must finish with a `GOODPLAN_RESULT` JSON line. A step succeeds only when stopReason is `end_turn` AND the result line says success.",
+      "dependsOn": ["s-store"],
+      "acceptance": [
+        "Against the mock ACP agent: success, explicit failure, missing result line (treated as failure), crash, and timeout are all classified correctly",
+        "All session updates are appended to the transcript JSONL"
+      ]
+    },
+    {
+      "id": "s-runner",
+      "title": "Run queue",
+      "description": "The server-owned queue takes selected step IDs, orders them by dependencies, and runs them one at a time. On failure it pauses and leaves the rest of the queue intact. Actions: retry the failed step, skip it, cancel, or resume. Queue state persists so a server restart reports interrupted runs as failed rather than lost. Progress is pushed over SSE.",
+      "dependsOn": ["s-acp", "s-server"],
+      "acceptance": [
+        "Batch of 3 where step 2 fails: step 1 succeeds, step 2 fails, step 3 stays pending, and retrying step 2 then continues to step 3",
+        "Closing every browser tab mid-run does not affect the run"
+      ]
+    },
+    {
+      "id": "s-ui-run",
+      "title": "Run controls in the UI",
+      "description": "Add step checkboxes for selection, an agent picker, and a Run button. Show a spinner on the running step and a check on explicitly successful steps, failed steps in red with Retry/Skip, and a queue bar showing paused state. A transcript drawer streams live updates and loads saved ones. Reopening the tab restores everything from the server.",
+      "dependsOn": ["s-runner", "s-diagrams"],
+      "acceptance": [
+        "Reloading the page mid-run shows the same running step and live transcript",
+        "Only steps with status succeeded are checked"
+      ]
+    },
+    {
+      "id": "s-tests",
+      "title": "Automated end-to-end tests",
+      "description": "Use Playwright against a real server and the mock ACP agent. Cases: single run, batch run, failure then retry, and closing then reopening the tab mid-run. Plus a server restart mid-run.",
+      "dependsOn": ["s-ui-run"],
+      "acceptance": [
+        "All cases pass in CI on ubuntu, macos and windows"
+      ]
+    },
+    {
+      "id": "s-smoke",
+      "title": "Editor and OS smoke tests",
+      "description": "Write a manual checklist (`docs/smoke-test.md`) for running `/good-plan` and `/open-plan` from Zed, Cursor and VS Code agents on Windows, macOS, Linux and WSL, including opening the Windows browser from WSL and WSL localhost forwarding (default NAT mode and mirrored mode). Run it with real Codex and Cursor ACP agents and record results in the doc.",
+      "dependsOn": ["s-tests", "s-launch", "s-skills"],
+      "acceptance": [
+        "Every cell of the editor x OS matrix is recorded as pass, fail with an issue link, or N/A with a reason"
+      ]
+    },
+    {
+      "id": "s-docs",
+      "title": "README and config docs",
+      "description": "Document install, the two skills, the plan format, agent config (including adding a custom ACP agent), where state is stored, and the reserved project/kanban fields.",
+      "dependsOn": ["s-smoke"],
+      "acceptance": [
+        "A new user can go from clone to a running step by following the README only"
+      ]
+    }
+  ]
+}
