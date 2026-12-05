@@ -1,70 +1,136 @@
 # GoodPlan v1 — build plan
 
-**Status:** draft, awaiting approval · **Created:** 2026-12-01 · **Updated:** 2026-12-05 (Svelte stack, tasks regrouped)
+**Status:** draft, awaiting approval · **Created:** 2026-12-01 · **Updated:** 2026-12-05 (agent-driven live planning, Kiro-style specs, Svelte stack)
 
-Build GoodPlan:
+GoodPlan gives any coding agent a Cursor-style planning page. You talk to **your own agent** (in Cursor, Codex or Claude Code); the agent writes and edits the plan files; the plan page, open in that tool's built-in browser, updates instantly.
 
-- a `/make-plan` skill that writes validated `.plan.json` files,
-- a `/open-plan` skill that opens a plan in a fast, dark-mode browser UI served from localhost, with a colourful, live flowchart of the steps,
-- a runner that executes selected steps one at a time, each in a fresh agent session over ACP (Agent Client Protocol), with Codex and Cursor built in and other ACP agents configurable.
+- `/open-plan` shows the plans in this repo, or opens one plan.
+- `/make-plan` opens a one-page start form, writes a first draft of the whole spec, then interviews you in chat to refine it.
+- Plans follow spec-driven development, like Kiro: **Requirements → Design → Tasks** for features, and **Bug analysis → Fix design → Tasks** for bugs.
+- A runner can execute approved tasks, each in a fresh agent session over ACP (Agent Client Protocol).
 
-> This build plan is markdown on purpose. Plans that GoodPlan itself creates will be `.plan.json`.
+> This build plan is markdown on purpose. Plans that GoodPlan creates use the plan folder format described below.
 
-## Task sizing
+## How it works
 
-Each task below is sized to fit in **one agent session of about 300k tokens of context**. That budget covers reading this plan and the existing code, writing the code and tests, and fixing failures. A fresh agent must be able to complete each task with only this plan and the repo as context.
+```mermaid
+sequenceDiagram
+  actor U as You
+  participant A as Your agent (Cursor / Codex / Claude Code)
+  participant G as goodplan CLI + server
+  participant P as Plan page (agent's built-in browser)
+  U->>A: /make-plan add dark mode
+  A->>G: goodplan new --description "add dark mode"
+  G-->>A: start page URL
+  A->>P: open URL in built-in browser
+  U->>P: fill in the one-page form, Submit
+  A->>G: goodplan wait (returns the form answers)
+  A->>A: read the repo, write first draft of the spec
+  G-->>P: file change → SSE → page shows the plan
+  loop Interview: N questions
+    A->>U: question in chat, with suggested answers
+    U->>A: answer
+    A->>A: edit requirements / design / tasks
+    G-->>P: page updates instantly, changes highlighted
+  end
+  U->>P: Approve
+```
+
+### `/open-plan`
+
+| You type | What happens |
+|---|---|
+| `/open-plan` | Opens the **Plans** page: every plan in the repo with its title, Feature or Bug badge, status, task progress and last update, plus a **Make plan** button. |
+| `/open-plan .plans/dark-mode` | Opens that plan. |
+
+### `/make-plan`
+
+| You type | What happens |
+|---|---|
+| `/make-plan` | Opens the start page with everything empty. |
+| `/make-plan add dark mode to settings` | Opens the start page with Description filled in, so you usually only set Interview length. |
+| **Make plan** button in the app | Opens the start page. After you submit, the page shows "Run `/make-plan` in your agent to continue" with a copy button. `/make-plan` with no text picks up the waiting draft. |
+
+**The start page** fits all input on one page:
+
+- **Type:** Feature or Bug. Guessed from the description; one click to change.
+- **Description:** what you want. Placeholder prompts: what to build, who it's for, what "done" looks like.
+- **Interview length:** how many questions the agent should ask you, 0–20 (default 5; 0 skips the interview).
+- **Bug prompts** (shown when Type is Bug; all optional):
+  - *What's happening?* (current behavior, error messages)
+  - *What should happen instead?* (expected behavior)
+  - *What must keep working?* (unchanged behavior, so the fix doesn't regress it)
+  - *How do you reproduce it?* (steps, inputs, logs)
+  - *Where have you seen it?* (OS, browser, version, branch)
+
+### The first draft, then the interview
+
+1. After you submit, the agent reads the repo and writes a **first draft of all three spec sections at once**. The page switches from the start page to the plan automatically.
+2. The draft is only the starting point. The agent then asks **exactly N questions in chat**, one at a time, each with suggested answers. Questions target the biggest gaps or risks in the draft.
+3. After each answer, the agent edits the spec. Most of the plan's detail comes from the interview.
+4. The page shows "Interview 3 of 8" and briefly highlights each section that changed.
+5. When the interview ends, the plan's status becomes **Ready for review**. You can keep refining in chat, then click **Approve**.
+
+### The plan page
+
+Everything on one page, in this order, with a sticky table of contents to jump between sections:
+
+1. **Header:** title, Feature or Bug badge, status, interview progress, Approve button.
+2. **Overview:** two or three sentences.
+3. **Requirements** (features): user stories, each with acceptance criteria in EARS format ("WHEN … THE SYSTEM SHALL …").
+   **Bug analysis** (bugs): current, expected and unchanged behavior, and steps to reproduce.
+4. **Design** (features): architecture diagram first, then data flow, components, interfaces and error handling.
+   **Fix design** (bugs): root cause, a diagram of the broken path, and the fix.
+5. **Tasks:** the live, colour-coded task flowchart, then the task list. Each task shows which requirements it covers. Bug plans always start with a failing regression test and end with a check of everything listed under unchanged behavior.
+
+Uncluttered by default: each section opens on a short summary, details (acceptance criteria, file lists) are collapsed, one accent colour per status, plenty of whitespace.
 
 ## Decisions
 
-- **Language:** TypeScript on Node 20+. The official ACP SDK is TypeScript, and Node runs everywhere, WSL included.
-- **One command:** a `goodplan` binary, installed globally (`npm i -g goodplan`). Skills call `goodplan` directly, not `npx`, to avoid about a second of startup delay.
-- **HTTP:** Hono, serving REST endpoints and server-sent events (SSE).
-- **UI:** Svelte 5, using only the runes syntax (enforced by a lint rule). Svelte compiles to plain JavaScript with almost no runtime, so the UI is small and fast.
-- **Build:** Vite. `vite dev` gives instant hot reload while developing the UI; `node --watch` restarts the server on save. `vite build` produces static assets that ship inside the npm package and work offline. The server keeps them in memory.
-- **Step flowchart:** generated from each step's `dependsOn`, not written by the agent. It uses Svelte Flow for the interactive graph and ELK.js for auto-layout. Nodes are coloured by status (grey pending, blue pulsing running, green succeeded, red failed) and update live over SSE.
-- **Free-form diagrams:** Mermaid with a colourful dark theme, loaded only when a plan has a `diagrams` entry. It sits behind a `DiagramRenderer` registry keyed by `diagram.type`, so other renderers can be added later without changing the plan format or the UI.
-- **Maintainability boundaries:**
-  - All ACP code stays in `src/acp`. The protocol is young, so changes to it should touch one module.
-  - Svelte Flow and ELK.js stay behind one `StepGraph` component and one `layout(steps)` function, so either library can be replaced in one place.
-- **Projects later:** a plan's `kind` is `"task"` in v1; `"project"` is reserved. `parentId` is reserved for linking a task to its project. The UI uses a view registry (`plan` view now, `kanban` later). Saved state is keyed by plan ID, not file path.
-- **Runs live in the server, not the browser tab.** The browser is only a client over REST and SSE, so closing the tab doesn't stop a run.
-- **When a step counts as successful:** the agent finishes normally (ACP stopReason `end_turn`) **and** its last line is a `GOODPLAN_RESULT` JSON line reporting success. Anything else counts as failure.
+- **Your agent does the planning.** GoodPlan doesn't run its own planning agent. The CLI and skills give your agent what it needs; the UI shows the result.
+- **Live updates:** the server watches `.plans/`, re-parses a plan when its files change, and pushes it over SSE. The page patches in place without losing scroll position. Target: under 300 ms from file save to screen. If a file is mid-edit and invalid, the page keeps the last valid version and shows a small warning with the validation error.
+- **Built-in browsers first:** the page must work in Cursor's, Codex's and Claude Code's built-in browsers, and in a normal browser as the fallback. That means: plain `http://127.0.0.1`, no pop-ups or new windows, no service workers, no reliance on cookies or local storage, and a layout that works down to 420 px wide. The skills tell the agent to open the URL in its own browser if it has one, otherwise `goodplan open` uses the default browser.
+- **Plan format:** one folder per plan, close to Kiro's layout and easy to read in pull requests:
 
-## Architecture
+  ```
+  .plans/<slug>/
+    plan.json          id, type (feature|bugfix), title, status, interview {asked, total}, tasks[]
+    requirements.md    features: user stories + EARS acceptance criteria (IDs like R1, R1.2)
+    bugfix.md          bugs: current / expected / unchanged behavior, reproduction
+    design.md          design or fix design, with ```mermaid diagrams
+  ```
 
-```mermaid
-flowchart LR
-  A[Agent in Zed / Cursor / VS Code] -- /make-plan --> CLI[goodplan CLI]
-  CLI -- validate + save --> P[(.plans/*.plan.json)]
-  A -- /open-plan --> CLI
-  CLI -- start or reuse --> S[Hono server 127.0.0.1]
-  CLI -- open --> B[Default browser: Svelte UI]
-  B <-- REST + SSE --> S
-  S --> R[Runner queue]
-  R -- fresh session per step --> ACP[ACP agents: Codex, Cursor, custom]
-  R --> ST[(.plans/.goodplan: progress, transcripts)]
-```
+  Tasks live in `plan.json` because they need structure: `id`, `title`, `description`, `dependsOn`, `requirements` (IDs they cover) and `acceptance`.
+- **Language:** TypeScript on Node 20+, installed globally as one `goodplan` command. Skills call `goodplan` directly, not `npx`.
+- **HTTP:** Hono, with REST endpoints and server-sent events (SSE).
+- **UI:** Svelte 5 (runes syntax only, enforced by lint), built with Vite. Assets ship prebuilt in the package, work offline and are served from memory.
+- **Diagrams:** the task flowchart is generated from `plan.json` with Svelte Flow and ELK.js, coloured by status. Diagrams in `design.md` and `bugfix.md` are Mermaid with a colourful dark theme, loaded only on pages that have them, behind a `DiagramRenderer` registry.
+- **Maintainability boundaries:** all ACP code stays in `src/acp`; Svelte Flow and ELK.js stay behind one `StepGraph` component and one `layout(tasks)` function.
+- **Projects later:** `kind: "project"` and `parentId` are reserved. The UI uses a view registry, so a kanban view can be added later.
+- **Runs live in the server, not the browser tab**, so closing the tab doesn't stop a run. A task succeeds only when the agent ends normally (ACP stopReason `end_turn`) and its last line is a `GOODPLAN_RESULT` JSON line reporting success.
 
 ## Layout
 
 ```
 skills/make-plan/SKILL.md      skills/open-plan/SKILL.md
 schema/plan.v1.schema.json
-src/{cli,schema,store,server,launch,acp,runner}
-web/            Svelte UI: views/, graph/ (StepGraph, layout), renderers/diagrams/, dark theme
-test/           unit, mock ACP agent, Playwright e2e
-.plans/         plans (committed)
-.plans/.goodplan/   saved progress and transcripts (gitignored)
+src/{cli,plan,store,server,watch,launch,acp,runner}
+web/            Svelte UI: pages/ (plans, start, plan), graph/, renderers/diagrams/, theme
+test/           unit, scripted fake agent, mock ACP agent, Playwright e2e
+.plans/<slug>/  plans (committed)
+.plans/.goodplan/   drafts, progress and transcripts (gitignored)
 ```
 
 ## Tasks
 
+Each task is sized to fit in **one agent session of about 300k tokens of context**: reading this plan and the existing code, writing the code and tests, and fixing failures. A fresh agent must be able to complete each task with only this plan and the repo.
+
 ```mermaid
 flowchart LR
-  T1[1 Foundation] --> T2[2 State + CLI]
-  T2 --> T3[3 Server + skills]
-  T3 --> T4[4 UI shell]
-  T4 --> T5[5 Step flowchart]
+  T1[1 Foundation + plan format] --> T2[2 State + CLI]
+  T2 --> T3[3 Server, live updates, skills]
+  T3 --> T4[4 UI shell, plans list, start page]
+  T4 --> T5[5 Plan page]
   T2 --> T6[6 ACP client]
   T3 --> T7[7 Run queue]
   T6 --> T7
@@ -74,182 +140,141 @@ flowchart LR
   T9 --> T10[10 Smoke + docs]
 ```
 
-Task 6 only needs task 2, so it can run in parallel with tasks 3–5.
+Task 6 only needs task 2, so it can run in parallel with tasks 3–5. Tasks 1–5 deliver the full planning experience; tasks 6–8 add running tasks from the page.
 
-### 1. `s-foundation`: Repo scaffold, plan schema and validator
+### 1. `s-foundation`: Repo scaffold and plan format
 Depends on: none
 
-**Scaffold.** Set up `package.json` (with a `goodplan` bin), TypeScript, Vite with Svelte 5, Hono, vitest, eslint (including the Svelte runes-only rule) and prettier, and `.gitignore` (including `.plans/.goodplan/`). Add CI on ubuntu, macOS and Windows. Add `dev` scripts: `vite dev` for the UI and `node --watch` for the server.
+**Scaffold.** `package.json` with a `goodplan` bin, TypeScript, Vite with Svelte 5, Hono, vitest, eslint (with the Svelte runes-only rule) and prettier, and `.gitignore` (including `.plans/.goodplan/`). CI on ubuntu, macOS and Windows. `dev` scripts: `vite dev` for the UI, `node --watch` for the server.
 
-**Schema.** The JSON Schema covers: `schemaVersion`, `id`, `kind`, `parentId`, `title`, `summary`, `context` (markdown), `diagrams[{id, type, source}]`, and `steps[{id, title, description, dependsOn, acceptance}]`.
-
-The validator also checks what the schema can't:
-- step IDs are unique and match `^s-[a-z0-9-]+$`,
-- every `dependsOn` target exists,
-- there are no dependency cycles,
+**Plan format.** JSON Schema for `plan.json`, and documented conventions for `requirements.md`, `bugfix.md` and `design.md` (headings, requirement IDs, EARS criteria). A loader in `src/plan` reads a plan folder into one model. The validator checks:
+- the schema, and that the right markdown files exist for the plan's type,
+- task IDs are unique and match `^t-[a-z0-9-]+$`,
+- every `dependsOn` target exists and there are no cycles,
+- every requirement ID a task references exists in `requirements.md`,
 - `kind: project` is rejected in v1 with a clear message.
 
-Error messages must be clear enough for an agent to fix the plan in one retry.
+Error messages name the file, the field or heading, and the task ID, clearly enough for an agent to fix them in one retry. Include one example feature plan and one example bug plan.
 
 - [ ] `npm ci && npm run build && npm test` passes on all three CI operating systems
 - [ ] `goodplan --version` prints the version
-- [ ] Valid example plans pass
-- [ ] A test fixture for each type of error fails with a message naming the field and the step ID
+- [ ] Both example plans pass validation
+- [ ] A test fixture for each type of error fails with a message naming the file, the field and the task ID
 
 ### 2. `s-state-cli`: State store, CLI and browser launcher
 Depends on: `s-foundation`
 
-**State store.** Each plan's state lives under `.plans/.goodplan/<planId>/`:
-- `progress.json`: each step's status (pending, running, succeeded or failed)
-- `runs/<runId>.json`
-- `transcripts/<stepId>/<attempt>.jsonl`
+**State store** under `.plans/.goodplan/`: `drafts/<draftId>.json` (start-page answers), and per plan `progress.json`, `runs/<runId>.json` and `transcripts/<taskId>/<attempt>.jsonl`. Writes are atomic (temp file, then rename). Progress is keyed by task ID, so editing a plan keeps progress while task IDs stay the same.
 
-Writes are atomic (write a temp file, then rename). The plan file stays the source of truth for content. State is keyed by step ID, so editing a plan keeps its progress as long as step IDs don't change.
+**CLI** (all commands support `--json` and documented exit codes):
+- `goodplan new [--description <text>]`: create a draft (or return a submitted draft that's waiting), make sure the server is running, print the start page URL
+- `goodplan wait <draftId> [--timeout <s>]`: block until the start page is submitted, then print the answers; exit code 3 on timeout so the skill can call it again
+- `goodplan list`, `goodplan open [<plan>] [--print-url]`, `goodplan validate <plan>`, `goodplan serve`, `goodplan stop`
 
-**CLI.** Commands:
-- `goodplan validate <file|->`
-- `goodplan save <file|->`: validate, then write `.plans/<id>.plan.json`
-- `goodplan open <plan>`: make sure the server is running, then open the browser (the server itself is built in task 3; stub the start call here)
-- `goodplan serve`
-- `goodplan stop`
+**Browser launcher:** `open` on macOS, `xdg-open` on Linux, `start` on Windows. Under WSL: `wslview` if present, otherwise `cmd.exe /c start` or `explorer.exe`, using localhost first and falling back to the WSL VM's IP address with a logged reason.
 
-Exit codes and a `--json` output option make the CLI easy for agents to call.
-
-**Browser launcher.** Open the default browser with:
-- macOS: `open`
-- Linux: `xdg-open`
-- Windows: `start`
-- WSL: `wslview` if present, otherwise `cmd.exe /c start` or `explorer.exe`. These open the Windows browser.
-
-Detect WSL from `/proc/version`. Under WSL2, use localhost first, since localhost is forwarded by default. If a health check through localhost fails, fall back to the WSL VM's IP address and log why.
-
-- [ ] A test shows that killing the process mid-write never leaves a corrupt `progress.json`
-- [ ] Renaming a step's title keeps its progress; deleting a step leaves its state unused without crashing
-- [ ] `save` refuses an invalid plan with exit code 2 and prints the errors
-- [ ] `save` refuses to silently overwrite an existing plan that has a different `id`
-- [ ] Unit tests cover which launch command is chosen on each platform, with the platform and environment passed in
+- [ ] Killing the process mid-write never leaves a corrupt state file
+- [ ] `wait` returns the answers within 1 second of the form being submitted, and exits with code 3 on timeout
+- [ ] Unit tests cover which launch command is chosen on each platform
 - [ ] `goodplan open --print-url` works where no browser is available
 
-### 3. `s-server-skills`: Local server and skills
+### 3. `s-server-live`: Server, live updates and skills
 Depends on: `s-state-cli`
 
-**Server.** A Hono server listens on 127.0.0.1 on a random free port. It writes `~/.goodplan/server.json` with its port, process ID, token and version. On the next `open`, the CLI health-checks that server and reuses it, or starts a new detached server.
+**Server.** Hono on 127.0.0.1 on a random free port. Writes `~/.goodplan/server.json` (port, process ID, token, version); later CLI calls health-check and reuse it, or start a new detached server. Every request needs the per-server token in the URL. REST endpoints for plans, drafts (read and submit), approval, progress, runs and transcripts, plus one SSE stream.
 
-It exposes REST endpoints for plans, progress, runs and transcripts, plus an SSE stream for live updates. It serves the built UI assets from memory. Every request needs the per-server token in the URL, so other local web pages can't use the server. The server keeps running after all tabs close.
+**Live updates.** A watcher on `.plans/` debounces changes (about 50 ms), reloads and validates the affected plan, and pushes either the new plan model or the validation errors over SSE. A test measures save-to-event time.
 
-**Skills.** `skills/make-plan/SKILL.md` defines:
-- the plan structure,
-- how to choose stable step IDs,
-- rules for acceptance criteria: observable, testable, and each step runnable by a fresh agent that has only the plan as context,
-- the flow: draft the plan, run `goodplan save`, fix any errors, then open the plan.
+**Skills.**
+- `make-plan`: run `goodplan new` (passing any text after the command as the description); open the URL in the agent's own browser if it has one, otherwise run `goodplan open`; call `goodplan wait` until the form is submitted; read the repo; write the first draft of all three spec sections; then ask exactly N interview questions one at a time, each with suggested answers, editing the spec after every answer and updating `interview.asked`; run `goodplan validate` after each edit; set status to Ready for review at the end. Includes the spec-writing rules: EARS criteria, a diagram in every design, tasks sized to about 300k tokens of context, the bug plan rules (regression test first, unchanged-behavior check last), and what makes a good interview question.
+- `open-plan`: run `goodplan open` (or `goodplan list --print-url`) and open the URL the same way.
+- `goodplan install-skills [--claude|--cursor|--codex]` copies the skills to where each agent looks for them.
 
-`skills/open-plan/SKILL.md` runs `goodplan open`.
-
-`goodplan install-skills [--claude|--cursor|--codex]` copies the skills to where each agent looks for them.
-
-- [ ] Two `goodplan open` calls in a row start exactly one server
-- [ ] A `server.json` whose process is no longer running is replaced automatically
+- [ ] Two CLI calls in a row start exactly one server; a stale `server.json` is replaced automatically
 - [ ] A request without the token gets a 401
-- [ ] In Claude Code, `/make-plan <task>` saves a valid plan and opens it
+- [ ] Saving a plan file produces an SSE event in under 300 ms
+- [ ] Saving an invalid file produces an error event naming the file, and the last valid plan stays available
 - [ ] The installer can be run repeatedly without side effects and prints where it wrote files
 
-### 4. `s-ui-shell`: Svelte UI shell and plan view
-Depends on: `s-server-skills`
+### 4. `s-ui-start`: UI shell, Plans page and start page
+Depends on: `s-server-live`
 
-- Svelte 5 app built with Vite.
-- Dark theme built from CSS variables, with a colourful status palette shared with the flowchart.
-- Fonts and other assets are bundled; no CDN.
-- Markdown rendering for lists, tables and code.
-- A view registry: the `plan` view now, with room for project and kanban views later.
-- A client that loads data over REST and subscribes to the SSE stream.
-
-The plan view shows the summary, context, and steps with their dependencies and acceptance criteria. It leaves a slot for the flowchart built in task 5.
+- Svelte 5 app with three pages: **Plans**, **Start** and **Plan** (the Plan page is filled in by task 5).
+- Dark theme from CSS variables, with a colourful status palette. Fonts and assets bundled; no CDN.
+- Works in Cursor's, Codex's and Claude Code's built-in browsers: no pop-ups, no new windows, no service workers, no cookie or local-storage dependence, and no horizontal scrolling at 420 px wide.
+- **Plans page:** title, type badge, status, task progress, last update, and a **Make plan** button.
+- **Start page:** Type, Description, Interview length, and the bug prompts when Type is Bug, all on one page with guiding placeholder text. Submitting saves the draft. If no agent is waiting on the draft, the page shows the "Run `/make-plan` in your agent" message with a copy button.
+- When the agent writes the first draft, the Start page switches to the Plan page by itself.
 
 - [ ] Works with no network connection
-- [ ] A screenshot test shows tables, nested lists and code blocks rendering correctly
-- [ ] The UI's JavaScript bundle (excluding lazily loaded chunks) is under 150 KB gzipped
+- [ ] The Start page fits on one screen at 1280×800 for a bug plan, and works at 420 px wide
+- [ ] Submitting the form while `goodplan wait` is running returns the exact answers to the CLI
+- [ ] The app's JavaScript bundle (excluding lazily loaded chunks) is under 150 KB gzipped
 
-### 5. `s-flowchart`: Step flowchart and diagram renderers
-Depends on: `s-ui-shell`
+### 5. `s-plan-page`: The one-page plan view
+Depends on: `s-ui-start`
 
-**Step flowchart.** A `StepGraph` component draws the plan's steps with Svelte Flow, using positions from a `layout(steps)` function built on ELK.js (left-to-right, edges from `dependsOn`). Nodes show the step title and are coloured by status: grey pending, blue pulsing running, green succeeded, red failed. Node colours update live from the SSE stream. Clicking a node scrolls to and highlights that step. Zoom and pan work; the graph fits the view on load.
+- One page: header (title, badge, status, "Interview 3 of 8", Approve button), Overview, Requirements or Bug analysis, Design or Fix design, Tasks, with a sticky table of contents.
+- Markdown rendering for lists, tables and code. EARS criteria and file lists are collapsed by default.
+- Mermaid diagrams in the design sections with a colourful dark theme, loaded only when present; an unknown diagram type shows its source.
+- **Task flowchart:** `StepGraph` with Svelte Flow and ELK.js (left to right, edges from `dependsOn`), nodes coloured by status (grey pending, blue pulsing running, green succeeded, red failed). Clicking a node jumps to the task. Tasks link to the requirements they cover and back.
+- **Live updates:** apply SSE updates in place, keep scroll position, briefly highlight changed sections, and show a small warning banner with the error when a file is invalid.
 
-**Diagram renderers.** Define a `DiagramRenderer` interface with a `type` and a `render(source, theme)` method that returns an SVG element. Register a Mermaid renderer that uses a colourful dark theme and is loaded only when a plan has a Mermaid diagram. A diagram with an unknown type shows its source text instead. Document how to add a renderer.
-
-- [ ] A plan with 20 steps and branching dependencies lays out without overlapping nodes
-- [ ] Changing a step's status on the server changes its node colour without a page reload
-- [ ] A Mermaid diagram renders in the dark theme, and the Mermaid code isn't loaded for plans without one
-- [ ] A plan with an unknown diagram type still renders and shows the diagram's source
+- [ ] Editing `design.md` on disk updates the page in under 300 ms without moving the scroll position, and highlights the Design section
+- [ ] A 20-task plan lays out without overlapping nodes
+- [ ] A screenshot test of the example feature plan and bug plan at 1280 px and 420 px wide
 
 ### 6. `s-acp`: ACP client and agent registry
 Depends on: `s-state-cli`
 
 - An ACP client over stdio, built on the official TypeScript SDK. All ACP code stays in `src/acp`.
-- Agents are configured in `~/.goodplan/config.json` and `.plans/goodplan.config.json`. Codex (via the `codex-acp` adapter) and Cursor (via the Cursor CLI's ACP mode) are built in; **verify Cursor's exact command in this task**. Any other agent can be added as `{command, args, env}`.
-- Each step gets a fresh agent process and session, with the working directory set to the repo root.
-- A configurable policy decides how to answer the agent's requests for permission to use tools.
-- The prompt contains the plan context, the step, its acceptance criteria, and the success rule (the agent's last line must be `GOODPLAN_RESULT` JSON).
-- A mock ACP agent for tests can be scripted to succeed, report failure, omit the result line, crash or hang.
+- Agents configured in `~/.goodplan/config.json` and `.plans/goodplan.config.json`. Codex (via `codex-acp`) and Cursor (via the Cursor CLI's ACP mode) are built in; **verify Cursor's exact command in this task**. Custom agents are `{command, args, env}`.
+- Each task gets a fresh agent process and session in the repo root, with a configurable permission policy.
+- The prompt contains the plan's overview, the relevant requirements and design, the task, its acceptance criteria and the `GOODPLAN_RESULT` rule.
+- A mock ACP agent can be scripted to succeed, report failure, omit the result line, crash or hang.
 
-- [ ] Against the mock agent, these outcomes are all classified correctly: success, reported failure, missing result line (counts as failure), crash, and timeout
-- [ ] Every session update from the agent is appended to the step's transcript JSONL
+- [ ] Against the mock agent, all five outcomes are classified correctly
+- [ ] Every session update is appended to the task's transcript JSONL
 
 ### 7. `s-runner`: Run queue
-Depends on: `s-acp`, `s-server-skills`
+Depends on: `s-acp`, `s-server-live`
 
-The server owns the queue. It takes the selected step IDs, orders them by their dependencies, and runs them one at a time.
+The server owns the queue: it orders the selected task IDs by dependencies and runs them one at a time. On failure it pauses and keeps the rest; retry, skip, cancel and resume are REST endpoints. Queue state is saved, so after a server restart an interrupted run is reported as failed, not lost. Progress goes out over SSE.
 
-When a step fails, the queue pauses and keeps the remaining steps. You can then retry the failed step, skip it, cancel the queue, or resume. These actions are REST endpoints.
-
-Queue state is saved, so if the server restarts, an interrupted run is reported as failed rather than lost. Progress is pushed to the browser over SSE.
-
-- [ ] Running a batch of 3 where step 2 fails: step 1 succeeds, step 2 fails, and step 3 stays pending. Retrying step 2 then continues on to step 3.
+- [ ] In a batch of 3 where task 2 fails: task 1 succeeds, task 2 fails, task 3 stays pending; retrying task 2 continues to task 3
 - [ ] Closing every browser tab during a run has no effect on the run
 
-### 8. `s-ui-run`: Run controls in the UI
-Depends on: `s-flowchart`, `s-runner`
+### 8. `s-ui-run`: Run controls on the plan page
+Depends on: `s-plan-page`, `s-runner`
 
-- A checkbox on each step to select it (in the step list and on graph nodes), an agent picker, and a Run button.
-- A spinner on the step that is running, and a pulsing node in the flowchart.
-- A checkmark on each step that explicitly succeeded.
-- Failed steps shown in red, with Retry and Skip buttons.
-- A queue bar that shows when the queue is paused.
-- A transcript drawer that streams live output and loads saved transcripts.
+Shown once a plan is approved: checkboxes on tasks (list and flowchart), an agent picker, a Run button, a spinner on the running task, checkmarks only on tasks that succeeded, red failed tasks with Retry and Skip, a queue bar when paused, and a transcript drawer that streams live output. Reopening the page restores all of it from the server.
 
-Reopening the tab restores all of this from the server.
-
-- [ ] Reloading the page mid-run shows the same running step and the live transcript
-- [ ] Only steps with status `succeeded` show a checkmark
+- [ ] Reloading mid-run shows the same running task and the live transcript
+- [ ] Only tasks with status `succeeded` show a checkmark
 
 ### 9. `s-e2e`: Automated end-to-end tests
 Depends on: `s-ui-run`
 
-Playwright tests run against a real server and the mock ACP agent. Cases:
-- a single run,
-- a batch run,
-- a failure, then a retry,
-- closing and reopening the tab mid-run,
-- restarting the server mid-run.
+Playwright tests against a real server, a scripted fake agent (a test script that drives the CLI and edits plan files the way an agent would), and the mock ACP agent. Cases:
+- `/make-plan` flow: start page → submit → first draft appears → 3 interview edits appear live → approve,
+- the **Make plan** button flow with a later `/make-plan` picking up the draft,
+- a single run, a batch run, a failure then retry,
+- closing and reopening the tab mid-run, restarting the server mid-run.
 
 - [ ] All cases pass in CI on ubuntu, macOS and Windows
 
 ### 10. `s-smoke-docs`: Smoke tests and docs
 Depends on: `s-e2e`
 
-**Smoke tests.** Write a manual checklist in `docs/smoke-test.md`. It covers running `/make-plan` and `/open-plan` from agents in Zed, Cursor and VS Code, on Windows, macOS, Linux and WSL. For WSL it covers opening the Windows browser, and localhost forwarding in both the default (NAT) and mirrored network modes. Run the checklist with the real Codex and Cursor ACP agents and record the results in the doc.
+**Smoke tests.** A checklist in `docs/smoke-test.md` for `/make-plan` and `/open-plan` with real agents: Cursor, Codex and Claude Code, each using **its own built-in browser** and the default-browser fallback, on Windows, macOS, Linux and WSL (NAT and mirrored networking). Record the exact way each agent opens a URL in its browser, and update the skills if it differs. Record results in the doc.
 
-**Docs.** Update the README to document:
-- how to install,
-- the two skills,
-- the plan format,
-- agent config, including how to add a custom ACP agent,
-- where state is stored,
-- the fields reserved for projects and kanban,
-- how to develop GoodPlan (hot reload, tests).
+**Docs.** README: install, the two skills, the start page and interview, the plan folder format, agent config including custom ACP agents, where state is stored, reserved project fields, and how to develop GoodPlan.
 
-- [ ] Every editor × OS combination is recorded as pass, as fail with a link to an issue, or as N/A with a reason
-- [ ] A new user can go from cloning the repo to running a step by following only the README
+- [ ] Every agent × OS combination is recorded as pass, as fail with a link to an issue, or as N/A with a reason
+- [ ] A new user can go from cloning the repo to an approved plan by following only the README
 
 ## Open items
 
+- Confirm how each agent opens a URL in its built-in browser (Cursor, Codex, Claude Code), in `s-smoke-docs` and earlier if possible.
 - Confirm the command that starts Cursor's CLI in ACP mode (in `s-acp`).
+- Confirm Kiro's bugfix-spec structure (current / expected / unchanged behavior) against its docs (in `s-foundation`).
