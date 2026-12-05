@@ -1,0 +1,36 @@
+{
+  "$schema": "../../schema/plan.v1.schema.json",
+  "version": 1,
+  "id": "bug-login-crash",
+  "type": "bugfix",
+  "title": "Login page crashes when the email has a plus sign",
+  "overview": "Signing in with an address like ana+work@example.com throws in the email validator and shows a blank page. The fix makes the validator accept plus-addressing without loosening other checks.",
+  "status": "approved",
+  "interview": { "asked": 2, "total": 2 },
+  "tasks": [
+    {
+      "id": "t-regression-test",
+      "title": "Failing regression test",
+      "description": "Add a test that signs in with a plus-addressed email and expects success. It must fail before the fix.",
+      "dependsOn": [],
+      "requirements": ["C1", "E1"],
+      "acceptance": ["The test fails on the current code with the same error as the bug report"]
+    },
+    {
+      "id": "t-fix-validator",
+      "title": "Fix the email validator",
+      "description": "Replace the hand-written regex with the shared isEmail() helper, which allows '+' in the local part.",
+      "dependsOn": ["t-regression-test"],
+      "requirements": ["E1", "E2"],
+      "acceptance": ["The regression test passes", "Invalid emails still show the inline error"]
+    },
+    {
+      "id": "t-check-unchanged",
+      "title": "Check unchanged behavior",
+      "description": "Run the login and sign-up suites and check each unchanged-behavior item by hand.",
+      "dependsOn": ["t-fix-validator"],
+      "requirements": ["U1", "U2"],
+      "acceptance": ["All existing login and sign-up tests pass", "U1 and U2 verified manually"]
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+node_modules/
+dist/
+coverage/
+*.log
+.plans/.spectator/
+.DS_Store
