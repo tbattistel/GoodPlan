@@ -112,7 +112,8 @@ Uncluttered by default: each section opens on a short summary, details (acceptan
   ```
 
   Tasks live in `plan.json` because they need structure: `id`, `title`, `description`, `dependsOn`, `requirements` (IDs they cover) and `acceptance`.
-- **Language:** TypeScript on Node 20+, installed globally as one `goodplan` command. Skills call `goodplan` directly, not `npx`.
+- **Language:** TypeScript on Node 20+.
+- **Distribution (v1):** GitHub Releases only. Each release has a standalone `goodplan` binary per platform (no runtime needed) and one-line install scripts for macOS/Linux/WSL and Windows. PyPI and npm come later. Skills call the installed `goodplan` directly, not `npx`.
 - **HTTP:** Hono, with REST endpoints and server-sent events (SSE).
 - **UI:** Svelte 5 (runes syntax only, enforced by lint), built with Vite. Assets ship prebuilt in the package, work offline and are served from memory.
 - **Diagrams:** the task flowchart is generated from `plan.json` with Svelte Flow and ELK.js, coloured by status. Diagrams in `design.md` and `bugfix.md` are Mermaid with a colourful dark theme, loaded only on pages that have them, behind a `DiagramRenderer` registry.
@@ -148,7 +149,8 @@ flowchart LR
   T5 --> T8[8 Run controls UI]
   T7 --> T8
   T8 --> T9[9 E2E tests]
-  T9 --> T10[10 Smoke + docs]
+  T9 --> T10[10 Release]
+  T10 --> T11[11 Smoke + docs]
 ```
 
 Task 6 only needs task 2, so it can run in parallel with tasks 3–5. Tasks 1–5 deliver the full planning experience; tasks 6–8 add running tasks from the page.
@@ -286,15 +288,37 @@ Playwright tests against a real server, a scripted fake agent (a test script tha
 
 - [ ] All cases pass in CI on ubuntu, macOS and Windows
 
-### 10. `s-smoke-docs`: Smoke tests and docs
+### 10. `s-release`: Standalone binaries and GitHub Releases
 Depends on: `s-e2e`
 
-**Smoke tests.** A checklist in `docs/smoke-test.md` for `/make-plan` and `/open-plan` with real agents: Cursor, Codex and Claude Code, each using **its own built-in browser** and the default-browser fallback, on Windows, macOS, Linux and WSL (NAT and mirrored networking). Record the exact way each agent opens a URL in its browser, and update the skills if it differs. Record results in the doc.
+**Standalone binary.** Bundle the CLI, server and built UI into one executable per platform with Node's single-executable application (SEA) feature: Windows x64, macOS arm64 and x64, Linux x64 and arm64. Users need no Node or other runtime. If SEA can't embed the UI assets or spawn ACP agents reliably, fall back to `bun build --compile` and record why.
 
-**Docs.** README: install, the two skills, the start page and interview, the plan folder format, agent config including custom ACP agents, where state is stored, reserved project fields, and how to develop GoodPlan.
+**Install scripts**, attached to every release:
+- `install.sh` (macOS, Linux, WSL) and `install.ps1` (Windows).
+- Detect OS and CPU, download the matching binary from the latest release (or a version passed as an argument), verify it against `SHA256SUMS`, and put it on the PATH (`~/.local/bin`, or `%LOCALAPPDATA%\Programs\goodplan` on Windows, adding it to the user PATH if needed).
+- Then run `goodplan install-skills` for each agent found (Claude Code, Cursor, Codex).
+- Running the script again upgrades in place.
+
+**CLI:** `goodplan update` re-runs the same steps from inside the program; `goodplan --version` shows the version and build commit.
+
+**Release workflow.** A GitHub Actions workflow triggered by a `v*` tag runs the full test suite, builds every binary on its native runner, smoke-tests each binary (`--version`, `validate` on the example plans, start the server and fetch the UI), and publishes a GitHub Release with the binaries, `SHA256SUMS`, both install scripts and release notes generated from commits.
+
+PyPI wheels (for `uv tool install` / `uvx`) and npm are **out of scope for v1**. Keep the build output so they can wrap the same binaries later.
+
+- [ ] Pushing a `v0.1.0-rc.1` tag produces a release with five binaries, `SHA256SUMS` and both install scripts
+- [ ] On a clean machine for each OS (no Node installed), the one-line install puts `goodplan` on the PATH, and `goodplan --version` and `/open-plan` work
+- [ ] The install script refuses a binary whose checksum doesn't match
+- [ ] Re-running the install script, or `goodplan update`, upgrades an older version in place
+
+### 11. `s-smoke-docs`: Smoke tests and docs
+Depends on: `s-release`
+
+**Smoke tests.** Use binaries installed from the release candidate. A checklist in `docs/smoke-test.md` for `/make-plan` and `/open-plan` with real agents: Cursor, Codex and Claude Code, each using **its own built-in browser** and the default-browser fallback, on Windows, macOS, Linux and WSL (NAT and mirrored networking). Record the exact way each agent opens a URL in its browser, and update the skills if it differs. Record results in the doc.
+
+**Docs.** README: install (the one-line scripts and manual download), updating, the two skills, the start page and interview, the plan folder format, agent config including custom ACP agents, where state is stored, reserved project fields, and how to develop GoodPlan.
 
 - [ ] Every agent × OS combination is recorded as pass, as fail with a link to an issue, or as N/A with a reason
-- [ ] A new user can go from cloning the repo to an approved plan by following only the README
+- [ ] A new user can go from the one-line install to an approved plan by following only the README
 
 ## Open items
 
