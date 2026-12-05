@@ -4,7 +4,7 @@
 
 Build GoodPlan:
 
-- a `/good-plan` skill that writes validated `.plan.json` files,
+- a `/make-plan` skill that writes validated `.plan.json` files,
 - a `/open-plan` skill that opens a plan in a dark-mode browser UI served from localhost,
 - a runner that executes selected steps one at a time, each in a fresh agent session over ACP (Agent Client Protocol), with Codex and Cursor built in and other ACP agents configurable.
 
@@ -13,7 +13,7 @@ Build GoodPlan:
 ## Decisions
 
 - **Language:** TypeScript on Node 20+. One `npx goodplan` command. The UI is bundled with esbuild into static assets, so it works offline.
-- **Skills:** `/good-plan` always creates the plan; `/open-plan` opens it. Each skill is one `SKILL.md`, installed for Claude Code, Cursor and Codex.
+- **Skills:** `/make-plan` always creates the plan; `/open-plan` opens it. Each skill is one `SKILL.md`, installed for Claude Code, Cursor and Codex.
 - **Diagrams:** Mermaid for now. It sits behind a `DiagramRenderer` registry keyed by `diagram.type`, so nicer, colourful SVG renderers can replace it later without changing the plan format or the UI.
 - **Projects later:** a plan's `kind` is `"task"` in v1; `"project"` is reserved. `parentId` is reserved for linking a task to its project. The UI uses a view registry (`plan` view now, `kanban` later). Saved state is keyed by plan ID, not file path.
 - **Runs live in the server, not the browser tab.** The browser is only a client over REST and SSE, so closing the tab doesn't stop a run.
@@ -23,7 +23,7 @@ Build GoodPlan:
 
 ```mermaid
 flowchart LR
-  A[Agent in Zed / Cursor / VS Code] -- /good-plan --> CLI[goodplan CLI]
+  A[Agent in Zed / Cursor / VS Code] -- /make-plan --> CLI[goodplan CLI]
   CLI -- validate + save --> P[(.plans/*.plan.json)]
   A -- /open-plan --> CLI
   CLI -- start or reuse --> S[Local server 127.0.0.1]
@@ -37,7 +37,7 @@ flowchart LR
 ## Layout
 
 ```
-skills/good-plan/SKILL.md      skills/open-plan/SKILL.md
+skills/make-plan/SKILL.md      skills/open-plan/SKILL.md
 schema/plan.v1.schema.json
 src/{cli,schema,store,server,launch,acp,runner}
 web/            UI: views/, renderers/diagrams/, dark theme
@@ -100,10 +100,10 @@ Exit codes and a `--json` output option make the CLI easy for agents to call.
 - [ ] `save` refuses an invalid plan with exit code 2 and prints the errors
 - [ ] `save` refuses to silently overwrite an existing plan that has a different `id`
 
-### 5. `s-skills`: `/good-plan` and `/open-plan` skills, plus installer
+### 5. `s-skills`: `/make-plan` and `/open-plan` skills, plus installer
 Depends on: `s-cli`
 
-`skills/good-plan/SKILL.md` defines:
+`skills/make-plan/SKILL.md` defines:
 - the plan structure,
 - how to choose stable step IDs,
 - rules for acceptance criteria: observable, testable, and each step runnable by a fresh agent that has only the plan as context,
@@ -113,7 +113,7 @@ Depends on: `s-cli`
 
 `goodplan install-skills [--claude|--cursor|--codex]` copies the skills to where each agent looks for them.
 
-- [ ] In Claude Code, `/good-plan <task>` saves a valid plan and opens it
+- [ ] In Claude Code, `/make-plan <task>` saves a valid plan and opens it
 - [ ] The installer can be run repeatedly without side effects and prints where it wrote files
 
 ### 6. `s-launch`: Cross-platform browser launcher
@@ -216,7 +216,7 @@ Playwright tests run against a real server and the mock ACP agent. Cases:
 ### 14. `s-smoke`: Editor and OS smoke tests
 Depends on: `s-tests`, `s-launch`, `s-skills`
 
-Write a manual checklist in `docs/smoke-test.md`. It covers running `/good-plan` and `/open-plan` from agents in Zed, Cursor and VS Code, on Windows, macOS, Linux and WSL. For WSL it covers opening the Windows browser, and localhost forwarding in both the default (NAT) and mirrored network modes.
+Write a manual checklist in `docs/smoke-test.md`. It covers running `/make-plan` and `/open-plan` from agents in Zed, Cursor and VS Code, on Windows, macOS, Linux and WSL. For WSL it covers opening the Windows browser, and localhost forwarding in both the default (NAT) and mirrored network modes.
 
 Run the checklist with the real Codex and Cursor ACP agents and record the results in the doc.
 
