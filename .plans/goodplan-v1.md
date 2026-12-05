@@ -5,7 +5,7 @@
 GoodPlan gives any coding agent a Cursor-style planning page. You talk to **your own agent** (in Cursor, Codex or Claude Code); the agent writes and edits the plan files; the plan page, open in that tool's built-in browser, updates instantly.
 
 - `/open-plan` shows the plans in this repo, or opens one plan.
-- `/make-plan` opens a one-page start form, writes a first draft of the whole spec, then interviews you in chat to refine it.
+- `/make-plan` opens a one-page start form, writes a first draft of the whole spec, then refines it through an adaptive questionnaire on the page: each question is chosen from your previous answer.
 - Plans follow spec-driven development, like Kiro: **Requirements → Design → Tasks** for features, and **Bug analysis → Fix design → Tasks** for bugs.
 - A runner can execute approved tasks, each in a fresh agent session over ACP (Agent Client Protocol).
 
@@ -28,9 +28,11 @@ sequenceDiagram
   A->>A: read the repo, write first draft of the spec
   G-->>P: file change → SSE → page shows the plan
   loop Interview: N questions
-    A->>U: question in chat, with suggested answers
-    U->>A: answer
-    A->>A: edit requirements / design / tasks
+    A->>G: goodplan ask (next question + suggested answers)
+    G-->>P: question card appears on the plan page
+    U->>P: pick an answer or type one
+    G-->>A: goodplan ask returns the answer
+    A->>A: edit requirements / design / tasks, choose the next question
     G-->>P: page updates instantly, changes highlighted
   end
   U->>P: Approve
@@ -66,16 +68,25 @@ sequenceDiagram
 ### The first draft, then the interview
 
 1. After you submit, the agent reads the repo and writes a **first draft of all three spec sections at once**. The page switches from the start page to the plan automatically.
-2. The draft is only the starting point. The agent then asks **exactly N questions in chat**, one at a time, each with suggested answers. Questions target the biggest gaps or risks in the draft.
-3. After each answer, the agent edits the spec. Most of the plan's detail comes from the interview.
-4. The page shows "Interview 3 of 8" and briefly highlights each section that changed.
-5. When the interview ends, the plan's status becomes **Ready for review**. You can keep refining in chat, then click **Approve**.
+2. The draft is only the starting point. The agent then runs an **adaptive questionnaire on the plan page**: exactly N questions, one at a time. Each question appears as a card with 2–4 suggested answers to click and a text box for your own answer.
+3. After each answer, the agent edits the spec and then writes **the next logical question based on your answer and the updated plan**. Questions target the biggest remaining gaps or risks. Most of the plan's detail comes from the interview.
+4. While the agent works, the card shows "Thinking about your answer…". The page shows "Question 3 of 8" and briefly highlights each section that changed.
+5. The card also has **Skip** (the agent picks a different question) and **Finish early** (ends the interview).
+6. You can answer in chat instead at any time; the agent accepts either.
+7. When the interview ends, the plan's status becomes **Ready for review**. You can keep refining in chat or with comments, then click **Approve**.
+
+### Talking to the agent from the page
+
+A web page can't push a message into an agent's chat, so GoodPlan uses two mechanisms that work in every agent:
+
+- **The agent waits for the page.** `goodplan wait` (start page) and `goodplan ask` (questionnaire) block until you answer, then return your text. Tool calls have time limits, so they exit with code 3 on timeout and the skill calls them again.
+- **An inbox for everything else.** Text typed when the agent isn't waiting (a comment on a requirement, design section or task) is saved to the plan's inbox. The page shows which state it's in: **"Agent is listening"** or **"Saved — your agent will see this next time you message it."** The agent reads the inbox with `goodplan inbox`: automatically through a prompt hook where the agent supports one (Claude Code's `UserPromptSubmit`, Cursor's hooks; Codex to be checked), and otherwise because the skill tells it to check at the start of every turn.
 
 ### The plan page
 
 Everything on one page, in this order, with a sticky table of contents to jump between sections:
 
-1. **Header:** title, Feature or Bug badge, status, interview progress, Approve button.
+1. **Header:** title, Feature or Bug badge, status, interview progress, Approve button. During the interview, the current **question card** sits right below the header.
 2. **Overview:** two or three sentences.
 3. **Requirements** (features): user stories, each with acceptance criteria in EARS format ("WHEN … THE SYSTEM SHALL …").
    **Bug analysis** (bugs): current, expected and unchanged behavior, and steps to reproduce.
@@ -83,7 +94,7 @@ Everything on one page, in this order, with a sticky table of contents to jump b
    **Fix design** (bugs): root cause, a diagram of the broken path, and the fix.
 5. **Tasks:** the live, colour-coded task flowchart, then the task list. Each task shows which requirements it covers. Bug plans always start with a failing regression test and end with a check of everything listed under unchanged behavior.
 
-Uncluttered by default: each section opens on a short summary, details (acceptance criteria, file lists) are collapsed, one accent colour per status, plenty of whitespace.
+Uncluttered by default: each section opens on a short summary, details (acceptance criteria, file lists) are collapsed, one accent colour per status, plenty of whitespace. Every section, requirement and task has a small **Comment** button that sends text to the agent's inbox.
 
 ## Decisions
 
@@ -164,37 +175,43 @@ Error messages name the file, the field or heading, and the task ID, clearly eno
 ### 2. `s-state-cli`: State store, CLI and browser launcher
 Depends on: `s-foundation`
 
-**State store** under `.plans/.goodplan/`: `drafts/<draftId>.json` (start-page answers), and per plan `progress.json`, `runs/<runId>.json` and `transcripts/<taskId>/<attempt>.jsonl`. Writes are atomic (temp file, then rename). Progress is keyed by task ID, so editing a plan keeps progress while task IDs stay the same.
+**State store** under `.plans/.goodplan/`: `drafts/<draftId>.json` (start-page answers), and per plan `questions.json` (the open question and past answers), `inbox.jsonl` (comments not yet read by the agent), `progress.json`, `runs/<runId>.json` and `transcripts/<taskId>/<attempt>.jsonl`. Writes are atomic (temp file, then rename). Progress is keyed by task ID, so editing a plan keeps progress while task IDs stay the same.
 
 **CLI** (all commands support `--json` and documented exit codes):
 - `goodplan new [--description <text>]`: create a draft (or return a submitted draft that's waiting), make sure the server is running, print the start page URL
 - `goodplan wait <draftId> [--timeout <s>]`: block until the start page is submitted, then print the answers; exit code 3 on timeout so the skill can call it again
+- `goodplan ask <plan> --question <text> [--option <text>]... [--timeout <s>]`: show a question card on the plan page, block until it's answered, skipped or the interview is finished, then print the result; calling it again after a timeout re-attaches to the same open question instead of creating a new one
+- `goodplan inbox <plan|--all> [--peek]`: print unread comments and mark them read (unless `--peek`)
 - `goodplan list`, `goodplan open [<plan>] [--print-url]`, `goodplan validate <plan>`, `goodplan serve`, `goodplan stop`
 
 **Browser launcher:** `open` on macOS, `xdg-open` on Linux, `start` on Windows. Under WSL: `wslview` if present, otherwise `cmd.exe /c start` or `explorer.exe`, using localhost first and falling back to the WSL VM's IP address with a logged reason.
 
 - [ ] Killing the process mid-write never leaves a corrupt state file
-- [ ] `wait` returns the answers within 1 second of the form being submitted, and exits with code 3 on timeout
+- [ ] `wait` and `ask` return the answer within 1 second of it being submitted, and exit with code 3 on timeout
+- [ ] Re-running `ask` after a timeout re-attaches to the open question; an answer given between the two calls is not lost
+- [ ] `inbox` returns each comment exactly once
 - [ ] Unit tests cover which launch command is chosen on each platform
 - [ ] `goodplan open --print-url` works where no browser is available
 
 ### 3. `s-server-live`: Server, live updates and skills
 Depends on: `s-state-cli`
 
-**Server.** Hono on 127.0.0.1 on a random free port. Writes `~/.goodplan/server.json` (port, process ID, token, version); later CLI calls health-check and reuse it, or start a new detached server. Every request needs the per-server token in the URL. REST endpoints for plans, drafts (read and submit), approval, progress, runs and transcripts, plus one SSE stream.
+**Server.** Hono on 127.0.0.1 on a random free port. Writes `~/.goodplan/server.json` (port, process ID, token, version); later CLI calls health-check and reuse it, or start a new detached server. Every request needs the per-server token in the URL. REST endpoints for plans, drafts (read and submit), questions (answer, skip, finish early), comments, approval, progress, runs and transcripts, plus one SSE stream. The server tracks whether an agent is currently waiting on a plan (an `ask` or `wait` call is open), so the page can show "Agent is listening".
 
 **Live updates.** A watcher on `.plans/` debounces changes (about 50 ms), reloads and validates the affected plan, and pushes either the new plan model or the validation errors over SSE. A test measures save-to-event time.
 
 **Skills.**
-- `make-plan`: run `goodplan new` (passing any text after the command as the description); open the URL in the agent's own browser if it has one, otherwise run `goodplan open`; call `goodplan wait` until the form is submitted; read the repo; write the first draft of all three spec sections; then ask exactly N interview questions one at a time, each with suggested answers, editing the spec after every answer and updating `interview.asked`; run `goodplan validate` after each edit; set status to Ready for review at the end. Includes the spec-writing rules: EARS criteria, a diagram in every design, tasks sized to about 300k tokens of context, the bug plan rules (regression test first, unchanged-behavior check last), and what makes a good interview question.
+- `make-plan`: run `goodplan new` (passing any text after the command as the description); open the URL in the agent's own browser if it has one, otherwise run `goodplan open`; call `goodplan wait` until the form is submitted; read the repo; write the first draft of all three spec sections; then run the interview with `goodplan ask`, exactly N questions one at a time, each with 2–4 suggested answers. After every answer: edit the spec, update `interview.asked`, run `goodplan validate`, and only then choose the next question from the answer and the updated plan. On Skip, ask a different question; on Finish early, stop. Accept answers typed in chat too. Set status to Ready for review at the end.
+- Both skills: check `goodplan inbox` at the start of every turn and act on any comments. Includes the spec-writing rules: EARS criteria, a diagram in every design, tasks sized to about 300k tokens of context, the bug plan rules (regression test first, unchanged-behavior check last), and what makes a good interview question.
 - `open-plan`: run `goodplan open` (or `goodplan list --print-url`) and open the URL the same way.
-- `goodplan install-skills [--claude|--cursor|--codex]` copies the skills to where each agent looks for them.
+- `goodplan install-skills [--claude|--cursor|--codex]` copies the skills to where each agent looks for them, and installs a prompt hook that adds unread inbox comments to your next message where the agent supports one (Claude Code's `UserPromptSubmit`, Cursor's hooks; check Codex).
 
 - [ ] Two CLI calls in a row start exactly one server; a stale `server.json` is replaced automatically
 - [ ] A request without the token gets a 401
 - [ ] Saving a plan file produces an SSE event in under 300 ms
 - [ ] Saving an invalid file produces an error event naming the file, and the last valid plan stays available
 - [ ] The installer can be run repeatedly without side effects and prints where it wrote files
+- [ ] In Claude Code, a comment saved on the page appears in the agent's context on the next message through the installed hook
 
 ### 4. `s-ui-start`: UI shell, Plans page and start page
 Depends on: `s-server-live`
@@ -219,8 +236,12 @@ Depends on: `s-ui-start`
 - Mermaid diagrams in the design sections with a colourful dark theme, loaded only when present; an unknown diagram type shows its source.
 - **Task flowchart:** `StepGraph` with Svelte Flow and ELK.js (left to right, edges from `dependsOn`), nodes coloured by status (grey pending, blue pulsing running, green succeeded, red failed). Clicking a node jumps to the task. Tasks link to the requirements they cover and back.
 - **Live updates:** apply SSE updates in place, keep scroll position, briefly highlight changed sections, and show a small warning banner with the error when a file is invalid.
+- **Question card:** below the header during the interview: "Question 3 of 8", the question, 2–4 answer buttons, a text box, Skip and Finish early. After answering it shows "Thinking about your answer…" until the next question arrives. Past questions and answers are listed, collapsed, under the card.
+- **Comments:** a Comment button on each section, requirement and task. A status chip shows "Agent is listening" or "Saved — your agent will see this next time you message it".
 
 - [ ] Editing `design.md` on disk updates the page in under 300 ms without moving the scroll position, and highlights the Design section
+- [ ] Answering a question card returns the answer to a waiting `goodplan ask`, and the next card appears when the agent asks it
+- [ ] The question card and comment box are fully usable by keyboard and at 420 px wide
 - [ ] A 20-task plan lays out without overlapping nodes
 - [ ] A screenshot test of the example feature plan and bug plan at 1280 px and 420 px wide
 
@@ -256,7 +277,9 @@ Shown once a plan is approved: checkboxes on tasks (list and flowchart), an agen
 Depends on: `s-ui-run`
 
 Playwright tests against a real server, a scripted fake agent (a test script that drives the CLI and edits plan files the way an agent would), and the mock ACP agent. Cases:
-- `/make-plan` flow: start page → submit → first draft appears → 3 interview edits appear live → approve,
+- `/make-plan` flow: start page → submit → first draft appears → 3 questions answered on the page, each followed by live spec edits and the next question → approve,
+- Skip and Finish early on the question card; an `ask` timeout and re-run while the card stays open,
+- a comment saved while no agent is waiting is returned once by `goodplan inbox`,
 - the **Make plan** button flow with a later `/make-plan` picking up the draft,
 - a single run, a batch run, a failure then retry,
 - closing and reopening the tab mid-run, restarting the server mid-run.
@@ -277,4 +300,5 @@ Depends on: `s-e2e`
 
 - Confirm how each agent opens a URL in its built-in browser (Cursor, Codex, Claude Code), in `s-smoke-docs` and earlier if possible.
 - Confirm the command that starts Cursor's CLI in ACP mode (in `s-acp`).
+- Confirm which prompt hooks Cursor and Codex offer for delivering inbox comments (in `s-server-live`).
 - Confirm Kiro's bugfix-spec structure (current / expected / unchanged behavior) against its docs (in `s-foundation`).
