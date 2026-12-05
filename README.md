@@ -40,9 +40,9 @@ The script downloads the right binary, checks its checksum, puts it on your PATH
 
 ## Status (2026-12-05)
 
-**Task 1 (foundation and plan format) is done.** The repo has the scaffold, CI, the plan schema, loader and validator, and `spectator validate`. See [`docs/plan-format.md`](docs/plan-format.md).
+**Tasks 1–2 are done:** scaffold and CI, the plan format with its loader and validator, the state store, and the `spectator` CLI (`new`, `wait`, `ask`, `inbox`, `list`, `open`, `validate`, `serve`, `stop`). See [`docs/plan-format.md`](docs/plan-format.md) and [`docs/cli.md`](docs/cli.md).
 
-- The v1 build plan is in [`.plans/spectator-v1.md`](.plans/spectator-v1.md). Building has started with Task 1.
+- The v1 build plan is in [`.plans/spectator-v1.md`](.plans/spectator-v1.md). Building is under way.
 - The plan now covers the agent-driven flow above, the one-page start form, Kiro-style specs, live updates, the folder-per-plan format and the tech stack below.
 - Open items: how each agent opens a URL in its built-in browser; which prompt hooks Cursor and Codex offer for the comment inbox; the command that starts Cursor's CLI in ACP mode.
 
@@ -69,7 +69,7 @@ The script downloads the right binary, checks its checksum, puts it on your PATH
 
 ## Next steps
 
-Build the remaining tasks below, in order. Next: Task 2.
+Build the remaining tasks below, in order. Next: Task 3 (Task 6 can run in parallel).
 
 Each task is sized to fit in **one agent session of about 300k tokens of context**, including reading the plan and existing code, writing the code and tests, and fixing failures. A fresh agent should be able to complete each task with only the plan and the repo as context.
 

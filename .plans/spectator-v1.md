@@ -1,6 +1,6 @@
 # Spectator v1 — build plan
 
-**Status:** approved, in progress (task 1 done) · **Created:** 2026-12-01 · **Updated:** 2026-12-05 (agent-driven live planning, Kiro-style specs, Svelte stack)
+**Status:** approved, in progress (tasks 1–2 done) · **Created:** 2026-12-01 · **Updated:** 2026-12-05 (agent-driven live planning, Kiro-style specs, Svelte stack)
 
 Spectator gives any coding agent a Cursor-style planning page. You talk to **your own agent** (in Cursor, Codex or Claude Code); the agent writes and edits the plan files; the plan page, open in that tool's built-in browser, updates instantly.
 
@@ -188,17 +188,17 @@ Depends on: `s-foundation`
 
 **Browser launcher:** `open` on macOS, `xdg-open` on Linux, `start` on Windows. Under WSL: `wslview` if present, otherwise `cmd.exe /c start` or `explorer.exe`, using localhost first and falling back to the WSL VM's IP address with a logged reason.
 
-- [ ] Killing the process mid-write never leaves a corrupt state file
-- [ ] `wait` and `ask` return the answer within 1 second of it being submitted, and exit with code 3 on timeout
-- [ ] Re-running `ask` after a timeout re-attaches to the open question; an answer given between the two calls is not lost
-- [ ] `inbox` returns each comment exactly once
-- [ ] Unit tests cover which launch command is chosen on each platform
-- [ ] `spectator open --print-url` works where no browser is available
+- [x] Killing the process mid-write never leaves a corrupt state file
+- [x] `wait` and `ask` return the answer within 1 second of it being submitted, and exit with code 3 on timeout
+- [x] Re-running `ask` after a timeout re-attaches to the open question; an answer given between the two calls is not lost
+- [x] `inbox` returns each comment exactly once
+- [x] Unit tests cover which launch command is chosen on each platform
+- [x] `spectator open --print-url` works where no browser is available
 
 ### 3. `s-server-live`: Server, live updates and skills
 Depends on: `s-state-cli`
 
-**Server.** Hono on 127.0.0.1 on a random free port. Writes `~/.spectator/server.json` (port, process ID, token, version); later CLI calls health-check and reuse it, or start a new detached server. Every request needs the per-server token in the URL. REST endpoints for plans, drafts (read and submit), questions (answer, skip, finish early), comments, approval, progress, runs and transcripts, plus one SSE stream. The server tracks whether an agent is currently waiting on a plan (an `ask` or `wait` call is open), so the page can show "Agent is listening".
+**Server.** Hono on 127.0.0.1 on a random free port. Writes `~/.spectator/servers/<hash of repo root>.json` (port, process ID, token, version), one server per repo; later CLI calls health-check and reuse it, or start a new detached server. (Task 2 already built this lifecycle without the token; this task adds the token. For the WSL fallback in task 2's launcher to work, bind the WSL VM's IP address as well when Windows can't reach localhost.) Every request needs the per-server token in the URL. REST endpoints for plans, drafts (read and submit), questions (answer, skip, finish early), comments, approval, progress, runs and transcripts, plus one SSE stream. The server tracks whether an agent is currently waiting on a plan (an `ask` or `wait` call is open), so the page can show "Agent is listening".
 
 **Live updates.** A watcher on `.plans/` debounces changes (about 50 ms), reloads and validates the affected plan, and pushes either the new plan model or the validation errors over SSE. A test measures save-to-event time.
 
