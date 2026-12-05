@@ -41,7 +41,7 @@ The script downloads the right binary, checks its checksum, puts it on your PATH
 
 **Planning stage. No code yet.**
 
-- The v1 build plan is in [`.plans/goodplan-v1.md`](https://github.com/tbattistel/GoodPlan/blob/claude/goodplan-v1-plan/.plans/goodplan-v1.md) on the `claude/goodplan-v1-plan` branch. It is marked **draft, awaiting approval** and is not merged into `main` yet.
+- The v1 build plan is in [`.plans/goodplan-v1.md`](.plans/goodplan-v1.md). It is marked **draft, awaiting approval**.
 - The plan now covers the agent-driven flow above, the one-page start form, Kiro-style specs, live updates, the folder-per-plan format and the tech stack below.
 - Open items: how each agent opens a URL in its built-in browser; which prompt hooks Cursor and Codex offer for the comment inbox; the command that starts Cursor's CLI in ACP mode; confirming Kiro's bugfix-spec structure against its docs.
 
@@ -68,7 +68,7 @@ The script downloads the right binary, checks its checksum, puts it on your PATH
 
 ## Next steps
 
-1. Approve the v1 plan and merge `claude/goodplan-v1-plan` into `main`.
+1. Approve the v1 plan.
 2. Build it as the tasks below, in order.
 
 Each task is sized to fit in **one agent session of about 300k tokens of context**, including reading the plan and existing code, writing the code and tests, and fixing failures. A fresh agent should be able to complete each task with only the plan and the repo as context.
