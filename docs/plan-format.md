@@ -1,0 +1,95 @@
+# Plan folder format (v1)
+
+Each plan is one folder under `.plans/`. The folder name is the plan's `id`.
+
+```
+.plans/<slug>/
+  plan.json          type, title, status, interview progress, tasks
+  requirements.md    feature plans only
+  bugfix.md          bug plans only
+  design.md          both: design (features) or fix design (bugs)
+```
+
+Run `spectator validate .plans/<slug>` to check a plan. Errors name the file, the field or heading, and the task ID. Examples: [`examples/feature-dark-mode`](../examples/feature-dark-mode) and [`examples/bug-login-crash`](../examples/bug-login-crash).
+
+## plan.json
+
+Schema: [`schema/plan.v1.schema.json`](../schema/plan.v1.schema.json).
+
+| Field                    | Type                                                                                     | Notes                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `version`                | `1`                                                                                      | Required.                                                     |
+| `id`                     | string                                                                                   | Required. Must equal the folder name. `^[a-z0-9][a-z0-9-]*$`. |
+| `type`                   | `feature` \| `bugfix`                                                                    | Required. Decides which markdown files are needed.            |
+| `title`                  | string                                                                                   | Required.                                                     |
+| `overview`               | string                                                                                   | Two or three sentences for the top of the plan page.          |
+| `status`                 | `draft` \| `interviewing` \| `ready-for-review` \| `approved` \| `in-progress` \| `done` | Required.                                                     |
+| `interview`              | `{ asked, total }`                                                                       | Required. `total` is 0–20.                                    |
+| `tasks`                  | array                                                                                    | Required. See below.                                          |
+| `createdAt`, `updatedAt` | ISO 8601 string                                                                          | Optional.                                                     |
+| `kind`, `parentId`       | —                                                                                        | Reserved for projects. `kind: "project"` is rejected in v1.   |
+
+Each task:
+
+| Field                  | Notes                                                                                                     |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- |
+| `id`                   | Unique, matches `^t-[a-z0-9-]+$`, e.g. `t-add-toggle`. Keep IDs stable: run progress is keyed by task ID. |
+| `title`, `description` | What to do.                                                                                               |
+| `dependsOn`            | IDs of tasks that must finish first. Targets must exist; no cycles.                                       |
+| `requirements`         | IDs this task covers. Must exist in `requirements.md` (`R1`, `R1.2`) or `bugfix.md` (`C1`, `E1`, `U1`).   |
+| `acceptance`           | Checks that must pass for the task to count as done.                                                      |
+
+## requirements.md (features)
+
+One `##` heading per user story, IDs `R1`, `R2`, …; acceptance criteria are list items with bold IDs `R<n>.<m>`, written in EARS form (each must contain `SHALL`).
+
+```markdown
+# Requirements
+
+## R1: Switch theme from Settings
+
+**User story:** As a <role>, I want <goal>, so that <benefit>.
+
+### Acceptance criteria
+
+- **R1.1** WHEN <event> THE SYSTEM SHALL <response>.
+- **R1.2** WHILE <state> THE SYSTEM SHALL <response>.
+```
+
+EARS patterns: `WHEN <event>`, `WHILE <state>`, `IF <unwanted condition> THEN`, `WHERE <feature is included>`, or none (ubiquitous), followed by `THE SYSTEM SHALL <response>`.
+
+## bugfix.md (bugs)
+
+Section headings and item templates follow Kiro's bugfix specs. Spectator adds bold IDs so tasks can reference items: `C` for current, `E` for expected, `U` for unchanged.
+
+```markdown
+# Bug analysis
+
+## Current Behavior (Defect)
+
+- **C1** WHEN <condition> THEN the system <incorrect behavior>
+
+## Expected Behavior (Correct)
+
+- **E1** WHEN <condition> THEN the system SHALL <correct behavior>
+
+## Unchanged Behavior (Regression Prevention)
+
+- **U1** WHEN <condition> THEN the system SHALL CONTINUE TO <existing behavior>
+
+## Reproduction
+
+1. Steps, inputs, logs. Where it was seen (OS, browser, version, branch).
+```
+
+All four sections are required, and each behavior section needs at least one item. Bug plans start with a failing regression test task and end with a task that checks every `U` item.
+
+## design.md
+
+Free-form markdown. For features: architecture diagram first, then data flow, components, interfaces and error handling. For bugs: root cause, a diagram of the broken path, and the fix. Diagrams are ` ```mermaid ` blocks; a design without one gets a warning.
+
+## Notes
+
+- IDs inside fenced code blocks are ignored.
+- Warnings (missing diagram, a requirement no task covers) don't make a plan invalid.
+- Runtime state (drafts, progress, transcripts) lives in `.plans/.spectator/`, which is gitignored.

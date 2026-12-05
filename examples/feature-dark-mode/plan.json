@@ -1,0 +1,41 @@
+{
+  "$schema": "../../schema/plan.v1.schema.json",
+  "version": 1,
+  "id": "feature-dark-mode",
+  "type": "feature",
+  "title": "Dark mode for the settings page",
+  "overview": "Let users switch the app between light and dark themes from Settings. The choice applies instantly, persists across sessions, and defaults to the operating system preference.",
+  "status": "ready-for-review",
+  "interview": { "asked": 3, "total": 3 },
+  "createdAt": "2026-12-05T10:00:00Z",
+  "updatedAt": "2026-12-05T10:20:00Z",
+  "tasks": [
+    {
+      "id": "t-theme-tokens",
+      "title": "Theme tokens",
+      "description": "Move every colour into CSS variables and add a dark set of values.",
+      "dependsOn": [],
+      "requirements": ["R1.2"],
+      "acceptance": [
+        "No hard-coded colours remain in components",
+        "Both themes pass WCAG AA contrast"
+      ]
+    },
+    {
+      "id": "t-theme-store",
+      "title": "Theme preference store",
+      "description": "Store the user's choice (light, dark, system) and resolve the effective theme.",
+      "dependsOn": [],
+      "requirements": ["R2.1", "R2.2"],
+      "acceptance": ["Unit tests cover all three choices and an OS change while on System"]
+    },
+    {
+      "id": "t-settings-toggle",
+      "title": "Settings toggle",
+      "description": "Add the Light / Dark / System control to the Settings page and wire it to the store.",
+      "dependsOn": ["t-theme-tokens", "t-theme-store"],
+      "requirements": ["R1.1", "R1.3"],
+      "acceptance": ["Switching applies without a reload", "The control is keyboard accessible"]
+    }
+  ]
+}

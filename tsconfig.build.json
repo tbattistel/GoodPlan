@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "dist",
+    "rootDir": ".",
+    "lib": ["ES2023"],
+    "sourceMap": true
+  },
+  "include": ["src", "schema/*.json", "package.json"],
+  "exclude": ["src/server/dev.ts"]
+}

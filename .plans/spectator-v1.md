@@ -1,6 +1,6 @@
 # Spectator v1 — build plan
 
-**Status:** draft, awaiting approval · **Created:** 2026-12-01 · **Updated:** 2026-12-05 (agent-driven live planning, Kiro-style specs, Svelte stack)
+**Status:** approved, in progress (task 1 done) · **Created:** 2026-12-01 · **Updated:** 2026-12-05 (agent-driven live planning, Kiro-style specs, Svelte stack)
 
 Spectator gives any coding agent a Cursor-style planning page. You talk to **your own agent** (in Cursor, Codex or Claude Code); the agent writes and edits the plan files; the plan page, open in that tool's built-in browser, updates instantly.
 
@@ -169,10 +169,10 @@ Depends on: none
 
 Error messages name the file, the field or heading, and the task ID, clearly enough for an agent to fix them in one retry. Include one example feature plan and one example bug plan.
 
-- [ ] `npm ci && npm run build && npm test` passes on all three CI operating systems
-- [ ] `spectator --version` prints the version
-- [ ] Both example plans pass validation
-- [ ] A test fixture for each type of error fails with a message naming the file, the field and the task ID
+- [x] `npm ci && npm run build && npm test` passes on all three CI operating systems
+- [x] `spectator --version` prints the version
+- [x] Both example plans pass validation
+- [x] A test fixture for each type of error fails with a message naming the file, the field and the task ID
 
 ### 2. `s-state-cli`: State store, CLI and browser launcher
 Depends on: `s-foundation`
@@ -325,4 +325,4 @@ Depends on: `s-release`
 - Confirm how each agent opens a URL in its built-in browser (Cursor, Codex, Claude Code), in `s-smoke-docs` and earlier if possible.
 - Confirm the command that starts Cursor's CLI in ACP mode (in `s-acp`).
 - Confirm which prompt hooks Cursor and Codex offer for delivering inbox comments (in `s-server-live`).
-- Confirm Kiro's bugfix-spec structure (current / expected / unchanged behavior) against its docs (in `s-foundation`).
+- ~~Confirm Kiro's bugfix-spec structure~~: confirmed in `s-foundation` (headings and WHEN … THEN templates match; Spectator adds C/E/U IDs). See docs/plan-format.md.
