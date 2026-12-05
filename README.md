@@ -1,2 +1,90 @@
 # GoodPlan
 Cursor-style planning for any agent setup.
+
+You talk to **your own coding agent** (Cursor, Codex or Claude Code). The agent writes and edits a plan, and the plan page, open in that tool's built-in browser, updates instantly.
+
+- **`/open-plan`** shows the plans in this repo, or opens one plan (`/open-plan .plans/dark-mode`).
+- **`/make-plan`** opens a one-page start form (Type, Description, Interview length, and guiding prompts for bugs). Text after the command fills in the description. The agent writes a first draft of the whole spec, then runs an **adaptive questionnaire on the page**: the number of questions you chose, one at a time, each chosen from your previous answer. Every answer refines the plan live on the page. You can answer in chat instead at any time.
+- **Comments from the page reach your agent.** While the agent is waiting, your answer goes straight to it. Anything typed at other times goes to an inbox that the agent reads on your next message (automatically through a prompt hook where the agent supports one).
+- Plans are **spec-driven, like Kiro**: Requirements → Design → Tasks for features, and Bug analysis → Fix design → Tasks for bugs, all on one page with diagrams.
+- Approved tasks can be run from the page, each in a fresh agent session over ACP (Agent Client Protocol).
+
+Each plan is stored in its own folder:
+
+```
+.plans/<slug>/
+  plan.json          type, title, status, interview progress, tasks
+  requirements.md    features: user stories + EARS acceptance criteria
+  bugfix.md          bugs: current / expected / unchanged behavior, reproduction
+  design.md          design or fix design, with diagrams
+```
+
+## Install (planned)
+
+GoodPlan will ship through **GitHub Releases** as a standalone `goodplan` binary per platform. No Node or Python needed.
+
+macOS / Linux / WSL:
+
+```bash
+curl -fsSL https://github.com/tbattistel/GoodPlan/releases/latest/download/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://github.com/tbattistel/GoodPlan/releases/latest/download/install.ps1 | iex
+```
+
+The script downloads the right binary, checks its checksum, puts it on your PATH and installs the skills for the agents it finds. Run it again, or run `goodplan update`, to upgrade. PyPI (`uv tool install`) and npm may come later.
+
+## Status (2026-12-05)
+
+**Planning stage. No code yet.**
+
+- The v1 build plan is in [`.plans/goodplan-v1.md`](https://github.com/tbattistel/GoodPlan/blob/claude/goodplan-v1-plan/.plans/goodplan-v1.md) on the `claude/goodplan-v1-plan` branch. It is marked **draft, awaiting approval** and is not merged into `main` yet.
+- The plan now covers the agent-driven flow above, the one-page start form, Kiro-style specs, live updates, the folder-per-plan format and the tech stack below.
+- Open items: how each agent opens a URL in its built-in browser; which prompt hooks Cursor and Codex offer for the comment inbox; the command that starts Cursor's CLI in ACP mode; confirming Kiro's bugfix-spec structure against its docs.
+
+## Tech stack
+
+| Layer | Choice | Why |
+|---|---|---|
+| CLI + server | TypeScript on Node 20+ | The official ACP SDK is TypeScript, and it runs everywhere, WSL included. |
+| HTTP | [Hono](https://hono.dev) | Small and fast; easy REST and server-sent events (SSE). |
+| Live updates | File watcher on `.plans/` → SSE | The page updates in under 300 ms after the agent saves a file. |
+| UI | [Svelte 5](https://svelte.dev) (runes syntax only, enforced by lint) | Compiles to plain JavaScript with almost no runtime, so the UI is small and fast. |
+| Build | [Vite](https://vite.dev) | Instant hot reload while developing; prebuilt static assets ship in the package and work offline. |
+| Task flowchart | [Svelte Flow](https://svelteflow.dev) + [ELK.js](https://eclipse.dev/elk/) auto-layout | Generated from the tasks' dependencies, coloured by status, updated live. |
+| Design diagrams | Mermaid with a colourful dark theme, loaded only when used | Agents can write it easily inside `design.md`. |
+| Tests | vitest, Playwright, a scripted fake agent, a mock ACP agent | Unit and end-to-end tests run in CI on Linux, macOS and Windows. |
+
+**Built-in browsers first:** the UI must work in Cursor's, Codex's and Claude Code's built-in browsers, with the default browser as a fallback. That means plain localhost, no pop-ups or new windows, no service workers, no cookie or local-storage dependence, and a layout that works down to 420 px wide.
+
+**Maintainability rules:**
+
+- All ACP code stays in `src/acp`. The protocol is young, so changes to it should touch one module.
+- Svelte Flow and ELK.js stay behind one `StepGraph` component and one `layout(tasks)` function.
+- Skills call an installed `goodplan` binary, not `npx`, to avoid about a second of startup delay.
+
+## Next steps
+
+1. Approve the v1 plan and merge `claude/goodplan-v1-plan` into `main`.
+2. Build it as the tasks below, in order.
+
+Each task is sized to fit in **one agent session of about 300k tokens of context**, including reading the plan and existing code, writing the code and tests, and fixing failures. A fresh agent should be able to complete each task with only the plan and the repo as context.
+
+| # | Task | Covers | Depends on |
+|---|---|---|---|
+| 1 | **Foundation and plan format** | Repo scaffold and CI; the plan folder format (schema, markdown conventions), loader and validator; example feature and bug plans | — |
+| 2 | **State and CLI** | State store with atomic writes; `goodplan new`, `wait`, `ask`, `inbox`, `list`, `open`, `validate`, `serve`, `stop`; cross-platform browser launcher, including WSL | 1 |
+| 3 | **Server, live updates and skills** | Hono server with token and reuse; file watcher → SSE; draft, question, comment and approval endpoints; `/make-plan` (draft, then adaptive questionnaire) and `/open-plan` skills; installer with inbox prompt hooks | 2 |
+| 4 | **UI shell, Plans page and start page** | Svelte app, dark theme, built-in-browser compatibility; Plans list; one-page start form with bug prompts; switches to the plan by itself | 3 |
+| 5 | **Plan page** | One page: header, overview, requirements or bug analysis, design, tasks; Mermaid diagrams; task flowchart; question cards and comment buttons; live in-place updates with change highlights | 4 |
+| 6 | **ACP client** | ACP client and agent registry (Codex, Cursor, custom), permission policy, task prompt, `GOODPLAN_RESULT`, transcripts, mock agent | 2 |
+| 7 | **Run queue** | Dependency-ordered queue, pause on failure, retry, skip, cancel and resume, survives restarts | 3, 6 |
+| 8 | **Run controls UI** | Task selection, agent picker, Run button, live status, Retry and Skip, queue bar, transcript drawer | 5, 7 |
+| 9 | **End-to-end tests** | Playwright: `/make-plan` flow with live interview edits, Make plan button flow, runs, failures, tab and server restarts | 8 |
+| 10 | **Release** | Standalone `goodplan` binary per platform; one-line install scripts with checksum checks; `goodplan update`; tag-triggered GitHub Releases workflow | 9 |
+| 11 | **Smoke tests and docs** | Real Cursor, Codex and Claude Code in their built-in browsers on Windows, macOS, Linux and WSL, using the release build; README and config docs | 10 |
+
+Tasks 1–5 deliver the full planning experience; tasks 6–8 add running tasks from the page. Task 6 can run in parallel with tasks 3–5.
